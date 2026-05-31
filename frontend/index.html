@@ -1,0 +1,126 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZIP → APK</title>
+<style>
+:root{--bg:#0b0b12;--card:#141420;--accent:#7c3aed;--accent2:#3b82f6;--text:#e5e7eb;--muted:#9ca3af}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto;min-height:100vh;display:flex}
+.wrap{max-width:520px;margin:auto;padding:24px;width:100%}
+h1{font-size:28px;margin:0 0 8px;background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;color:transparent}
+p.muted{color:var(--muted);margin:0 0 24px}
+.card{background:var(--card);border:1px solid #222230;border-radius:20px;padding:20px}
+.drop{border:2px dashed #2a2a3d;border-radius:16px;padding:32px;text-align:center;cursor:pointer;transition:.2s}
+.drop:hover{border-color:var(--accent)}
+input,button{width:100%;padding:14px;border-radius:12px;border:1px solid #2a2a3d;background:#0f0f18;color:var(--text);font-size:16px;margin-top:12px}
+button.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));border:none;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}
+.progress{height:8px;background:#1f1f2e;border-radius:8px;overflow:hidden;margin-top:12px}
+.bar{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+.alert{padding:12px;border-radius:12px;margin-top:12px;font-size:14px}
+.alert.err{background:#3f1a1a;color:#fca5a5}
+.alert.ok{background:#14261f;color:#86efac}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ZIP → APK</h1>
+  <p class="muted">Upload ton site, récupère l'APK en 60s</p>
+
+  <div id="fileWarning" class="alert err hidden">⚠️ Tu ouvres le fichier en local (file://). Lance le serveur Docker, puis va sur http://localhost:3000</div>
+
+  <form id="form" class="card">
+    <div class="drop" id="drop">
+      <input type="file" id="zip" accept=".zip" hidden required>
+      <div>📦 <b>Choisir site.zip</b></div>
+      <div class="muted" style="margin-top:8px;font-size:13px" id="fileName">index.html doit être à la racine</div>
+    </div>
+    <input id="appName" placeholder="Nom de l'app" value="Mon App" required>
+    <input id="packageId" placeholder="com.monsite.app" value="com.monsite.app" required pattern="^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$">
+    <input id="color" type="color" value="#7c3aed" title="Couleur thème">
+    <button class="primary" id="btn" type="submit">Générer APK</button>
+
+    <div id="status" class="hidden">
+      <div style="text-align:center;margin-top:16px">⏳ Compilation en cours... (45-90s)</div>
+      <div class="progress"><div class="bar" id="bar"></div></div>
+      <div id="msg" class="muted" style="text-align:center;margin-top:8px;font-size:13px"></div>
+    </div>
+  </form>
+</div>
+<script>
+if (location.protocol === 'file:') {
+  document.getElementById('fileWarning').classList.remove('hidden');
+}
+
+const drop = document.getElementById('drop');
+const zip = document.getElementById('zip');
+const fileName = document.getElementById('fileName');
+drop.onclick = () => zip.click();
+zip.onchange = () => fileName.textContent = zip.files[0]?.name || 'index.html doit être à la racine';
+drop.ondragover = e => {e.preventDefault(); drop.style.borderColor='#7c3aed'};
+drop.ondragleave = () => drop.style.borderColor='#2a2a3d';
+drop.ondrop = e => {e.preventDefault(); zip.files = e.dataTransfer.files; zip.onchange()};
+
+const form = document.getElementById('form');
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  if (location.protocol === 'file:') {
+    alert('Impossible en file://. Lance : docker run -p 3000:3000 html-to-apk');
+    return;
+  }
+  if(!zip.files[0]) return alert('Choisis un ZIP');
+
+  const btn = document.getElementById('btn');
+  const status = document.getElementById('status');
+  const bar = document.getElementById('bar');
+  const msg = document.getElementById('msg');
+
+  btn.disabled = true;
+  status.classList.remove('hidden');
+  msg.textContent = 'Upload...';
+
+  let p = 0;
+  const iv = setInterval(() => {
+    p = Math.min(92, p + 1.5);
+    if (bar) bar.style.width = p + '%';
+  }, 900);
+
+  const fd = new FormData();
+  fd.append('site', zip.files[0]);
+  fd.append('appName', document.getElementById('appName').value);
+  fd.append('packageId', document.getElementById('packageId').value);
+  fd.append('color', document.getElementById('color').value);
+
+  try {
+    const res = await fetch('/api/build', { method: 'POST', body: fd });
+    clearInterval(iv);
+    if (bar) bar.style.width = '100%';
+
+    if (!res.ok) {
+      const err = await res.json().catch(()=>({error:'Erreur serveur'}));
+      throw new Error(err.error || res.statusText);
+    }
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${document.getElementById('appName').value.replace(/\s+/g,'_')}.apk`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    msg.innerHTML = '<span style="color:#86efac">✅ APK téléchargé !</span>';
+  } catch (err) {
+    clearInterval(iv);
+    msg.innerHTML = `<span style="color:#fca5a5">Erreur: ${err.message}</span>`;
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
